@@ -21,7 +21,7 @@ function getOrCreateListId(): string {
 }
 
 function App() {
-  const [listId] = useState<string>(getOrCreateListId)
+  const [listId, setListId] = useState<string>(getOrCreateListId)
   const [items, setItems] = useState<Item[]>([])
   const [loading, setLoading] = useState(true)
   const [input, setInput] = useState('')
@@ -108,6 +108,13 @@ function App() {
     await supabase.from('items').update({ category: cat }).eq('id', id)
   }
 
+  function newList() {
+    const id = crypto.randomUUID()
+    window.location.hash = id
+    setListId(id)
+    setItems([])
+  }
+
   async function copyShareLink() {
     await navigator.clipboard.writeText(window.location.href)
     setCopied(true)
@@ -139,9 +146,14 @@ function App() {
             {uncheckedCount} item{uncheckedCount !== 1 ? 's' : ''} left
           </p>
         )}
-        <button className="share-btn" onClick={copyShareLink}>
-          {copied ? 'Copied!' : 'Share list'}
-        </button>
+        <div className="header-actions">
+          <button className="share-btn" onClick={copyShareLink}>
+            {copied ? 'Copied!' : 'Share list'}
+          </button>
+          <button className="new-list-btn" onClick={newList}>
+            New list
+          </button>
+        </div>
       </header>
 
       <form
