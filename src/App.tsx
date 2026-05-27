@@ -12,18 +12,29 @@ interface Item {
   category: Category
 }
 
+function getOrCreateListId(): string {
+  const hash = window.location.hash.slice(1)
+  if (hash) return hash
+  const id = crypto.randomUUID()
+  window.location.hash = id
+  return id
+}
+
 function App() {
+  const [listId] = useState<string>(getOrCreateListId)
   const [items, setItems] = useState<Item[]>([])
   const [loading, setLoading] = useState(true)
   const [input, setInput] = useState('')
   const [category, setCategory] = useState<Category>('Produce')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editingText, setEditingText] = useState('')
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     supabase
       .from('items')
       .select('*')
+      .eq('list_id', listId)
       .order('id')
       .then(({ data }) => {
         if (data) setItems(data as Item[])
@@ -31,31 +42,35 @@ function App() {
       })
 
     const channel = supabase
-      .channel('items-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, payload => {
-        if (payload.eventType === 'INSERT') {
-          setItems(prev => {
-            if (prev.some(i => i.id === (payload.new as Item).id)) return prev
-            return [...prev, payload.new as Item]
-          })
-        } else if (payload.eventType === 'UPDATE') {
-          setItems(prev =>
-            prev.map(item => item.id === (payload.new as Item).id ? payload.new as Item : item)
-          )
-        } else if (payload.eventType === 'DELETE') {
-          setItems(prev => prev.filter(item => item.id !== (payload.old as Item).id))
+      .channel(`items-${listId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'items', filter: `list_id=eq.${listId}` },
+        payload => {
+          if (payload.eventType === 'INSERT') {
+            setItems(prev => {
+              if (prev.some(i => i.id === (payload.new as Item).id)) return prev
+              return [...prev, payload.new as Item]
+            })
+          } else if (payload.eventType === 'UPDATE') {
+            setItems(prev =>
+              prev.map(item => item.id === (payload.new as Item).id ? payload.new as Item : item)
+            )
+          } else if (payload.eventType === 'DELETE') {
+            setItems(prev => prev.filter(item => item.id !== (payload.old as Item).id))
+          }
         }
-      })
+      )
       .subscribe()
 
     return () => { supabase.removeChannel(channel) }
-  }, [])
+  }, [listId])
 
   async function addItem() {
     const text = input.trim()
     if (!text) return
     setInput('')
-    await supabase.from('items').insert({ text, checked: false, category })
+    await supabase.from('items').insert({ text, checked: false, category, list_id: listId })
   }
 
   async function toggleItem(id: number) {
@@ -69,7 +84,7 @@ function App() {
   }
 
   async function clearChecked() {
-    await supabase.from('items').delete().eq('checked', true)
+    await supabase.from('items').delete().eq('list_id', listId).eq('checked', true)
   }
 
   function startEdit(id: number, text: string) {
@@ -91,6 +106,12 @@ function App() {
 
   async function changeCategory(id: number, cat: Category) {
     await supabase.from('items').update({ category: cat }).eq('id', id)
+  }
+
+  async function copyShareLink() {
+    await navigator.clipboard.writeText(window.location.href)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
   }
 
   const uncheckedCount = items.filter(i => !i.checked).length
@@ -118,6 +139,9 @@ function App() {
             {uncheckedCount} item{uncheckedCount !== 1 ? 's' : ''} left
           </p>
         )}
+        <button className="share-btn" onClick={copyShareLink}>
+          {copied ? 'Copied!' : 'Share list'}
+        </button>
       </header>
 
       <form
