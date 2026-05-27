@@ -13,6 +13,37 @@ header h1 {
   margin: 0 0 8px;
 }
 
+.list-name {
+  cursor: text;
+  margin: 0 0 8px;
+}
+
+.list-name:hover {
+  opacity: 0.75;
+}
+
+.list-name-input {
+  font-size: 56px;
+  font-family: var(--heading);
+  font-weight: 500;
+  letter-spacing: -1.68px;
+  color: var(--text-h);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid var(--accent);
+  outline: none;
+  text-align: center;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 8px;
+}
+
+@media (max-width: 1024px) {
+  .list-name-input {
+    font-size: 36px;
+  }
+}
+
 .summary {
   font-size: 15px;
   color: var(--text);

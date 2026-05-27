@@ -22,6 +22,9 @@ function getOrCreateListId(): string {
 
 function App() {
   const [listId, setListId] = useState<string>(getOrCreateListId)
+  const [listName, setListName] = useState('My List')
+  const [editingName, setEditingName] = useState(false)
+  const [editingNameText, setEditingNameText] = useState('')
   const [items, setItems] = useState<Item[]>([])
   const [loading, setLoading] = useState(true)
   const [input, setInput] = useState('')
@@ -31,6 +34,22 @@ function App() {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
+    setLoading(true)
+
+    supabase
+      .from('lists')
+      .select('name')
+      .eq('id', listId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setListName(data.name)
+        } else {
+          setListName('My List')
+          supabase.from('lists').insert({ id: listId, name: 'My List' })
+        }
+      })
+
     supabase
       .from('items')
       .select('*')
@@ -42,7 +61,7 @@ function App() {
       })
 
     const channel = supabase
-      .channel(`items-${listId}`)
+      .channel(`list-${listId}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'items', filter: `list_id=eq.${listId}` },
@@ -59,6 +78,13 @@ function App() {
           } else if (payload.eventType === 'DELETE') {
             setItems(prev => prev.filter(item => item.id !== (payload.old as Item).id))
           }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'lists', filter: `id=eq.${listId}` },
+        payload => {
+          setListName((payload.new as { name: string }).name)
         }
       )
       .subscribe()
@@ -108,11 +134,19 @@ function App() {
     await supabase.from('items').update({ category: cat }).eq('id', id)
   }
 
+  async function saveListName() {
+    const name = editingNameText.trim() || 'My List'
+    setListName(name)
+    setEditingName(false)
+    await supabase.from('lists').upsert({ id: listId, name })
+  }
+
   function newList() {
     const id = crypto.randomUUID()
     window.location.hash = id
     setListId(id)
     setItems([])
+    setListName('My List')
   }
 
   async function copyShareLink() {
@@ -131,7 +165,7 @@ function App() {
   if (loading) {
     return (
       <div className="app">
-        <header><h1>Shopping List</h1></header>
+        <header><h1>My List</h1></header>
         <p className="empty">Loading…</p>
       </div>
     )
@@ -140,7 +174,27 @@ function App() {
   return (
     <div className="app">
       <header>
-        <h1>Shopping List</h1>
+        {editingName ? (
+          <input
+            className="list-name-input"
+            value={editingNameText}
+            onChange={e => setEditingNameText(e.target.value)}
+            onBlur={saveListName}
+            onKeyDown={e => {
+              if (e.key === 'Enter') saveListName()
+              if (e.key === 'Escape') setEditingName(false)
+            }}
+            autoFocus
+          />
+        ) : (
+          <h1
+            className="list-name"
+            onClick={() => { setEditingNameText(listName); setEditingName(true) }}
+            title="Click to rename"
+          >
+            {listName}
+          </h1>
+        )}
         {items.length > 0 && (
           <p className="summary">
             {uncheckedCount} item{uncheckedCount !== 1 ? 's' : ''} left
