@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { supabase } from './lib/supabase'
 import './App.css'
 
 const CATEGORIES = ['Produce', 'Dairy', 'Meat', 'Bakery', 'Frozen', 'Pantry', 'Beverages', 'Other'] as const
@@ -12,42 +13,63 @@ interface Item {
 }
 
 function App() {
-  const [items, setItems] = useState<Item[]>(() => {
-    const saved = localStorage.getItem('shoplist')
-    if (!saved) return []
-    return (JSON.parse(saved) as Item[]).map(item => ({
-      ...item,
-      category: item.category ?? 'Other',
-    }))
-  })
+  const [items, setItems] = useState<Item[]>([])
+  const [loading, setLoading] = useState(true)
   const [input, setInput] = useState('')
   const [category, setCategory] = useState<Category>('Produce')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editingText, setEditingText] = useState('')
 
   useEffect(() => {
-    localStorage.setItem('shoplist', JSON.stringify(items))
-  }, [items])
+    supabase
+      .from('items')
+      .select('*')
+      .order('id')
+      .then(({ data }) => {
+        if (data) setItems(data as Item[])
+        setLoading(false)
+      })
 
-  function addItem() {
+    const channel = supabase
+      .channel('items-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, payload => {
+        if (payload.eventType === 'INSERT') {
+          setItems(prev => {
+            if (prev.some(i => i.id === (payload.new as Item).id)) return prev
+            return [...prev, payload.new as Item]
+          })
+        } else if (payload.eventType === 'UPDATE') {
+          setItems(prev =>
+            prev.map(item => item.id === (payload.new as Item).id ? payload.new as Item : item)
+          )
+        } else if (payload.eventType === 'DELETE') {
+          setItems(prev => prev.filter(item => item.id !== (payload.old as Item).id))
+        }
+      })
+      .subscribe()
+
+    return () => { supabase.removeChannel(channel) }
+  }, [])
+
+  async function addItem() {
     const text = input.trim()
     if (!text) return
-    setItems(prev => [...prev, { id: Date.now(), text, checked: false, category }])
     setInput('')
+    await supabase.from('items').insert({ text, checked: false, category })
   }
 
-  function toggleItem(id: number) {
-    setItems(prev =>
-      prev.map(item => (item.id === id ? { ...item, checked: !item.checked } : item))
-    )
+  async function toggleItem(id: number) {
+    const item = items.find(i => i.id === id)
+    if (!item) return
+    await supabase.from('items').update({ checked: !item.checked }).eq('id', id)
   }
 
-  function deleteItem(id: number) {
-    setItems(prev => prev.filter(item => item.id !== id))
+  async function deleteItem(id: number) {
+    await supabase.from('items').delete().eq('id', id)
   }
 
-  function clearChecked() {
-    setItems(prev => prev.filter(item => !item.checked))
+  async function clearChecked() {
+    await supabase.from('items').delete().eq('checked', true)
   }
 
   function startEdit(id: number, text: string) {
@@ -55,10 +77,10 @@ function App() {
     setEditingText(text)
   }
 
-  function saveEdit(id: number) {
+  async function saveEdit(id: number) {
     const text = editingText.trim()
     if (text) {
-      setItems(prev => prev.map(item => (item.id === id ? { ...item, text } : item)))
+      await supabase.from('items').update({ text }).eq('id', id)
     }
     setEditingId(null)
   }
@@ -67,10 +89,8 @@ function App() {
     setEditingId(null)
   }
 
-  function changeCategory(id: number, cat: Category) {
-    setItems(prev =>
-      prev.map(item => (item.id === id ? { ...item, category: cat } : item))
-    )
+  async function changeCategory(id: number, cat: Category) {
+    await supabase.from('items').update({ category: cat }).eq('id', id)
   }
 
   const uncheckedCount = items.filter(i => !i.checked).length
@@ -79,6 +99,15 @@ function App() {
   const grouped = CATEGORIES
     .map(cat => ({ cat, items: items.filter(i => i.category === cat) }))
     .filter(g => g.items.length > 0)
+
+  if (loading) {
+    return (
+      <div className="app">
+        <header><h1>Shopping List</h1></header>
+        <p className="empty">Loading…</p>
+      </div>
+    )
+  }
 
   return (
     <div className="app">
