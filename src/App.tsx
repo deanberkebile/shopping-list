@@ -1,0 +1,196 @@
+import { useState, useEffect } from 'react'
+import './App.css'
+
+const CATEGORIES = ['Produce', 'Dairy', 'Meat', 'Bakery', 'Frozen', 'Pantry', 'Beverages', 'Other'] as const
+type Category = typeof CATEGORIES[number]
+
+interface Item {
+  id: number
+  text: string
+  checked: boolean
+  category: Category
+}
+
+function App() {
+  const [items, setItems] = useState<Item[]>(() => {
+    const saved = localStorage.getItem('shoplist')
+    if (!saved) return []
+    return (JSON.parse(saved) as Item[]).map(item => ({
+      ...item,
+      category: item.category ?? 'Other',
+    }))
+  })
+  const [input, setInput] = useState('')
+  const [category, setCategory] = useState<Category>('Produce')
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editingText, setEditingText] = useState('')
+
+  useEffect(() => {
+    localStorage.setItem('shoplist', JSON.stringify(items))
+  }, [items])
+
+  function addItem() {
+    const text = input.trim()
+    if (!text) return
+    setItems(prev => [...prev, { id: Date.now(), text, checked: false, category }])
+    setInput('')
+  }
+
+  function toggleItem(id: number) {
+    setItems(prev =>
+      prev.map(item => (item.id === id ? { ...item, checked: !item.checked } : item))
+    )
+  }
+
+  function deleteItem(id: number) {
+    setItems(prev => prev.filter(item => item.id !== id))
+  }
+
+  function clearChecked() {
+    setItems(prev => prev.filter(item => !item.checked))
+  }
+
+  function startEdit(id: number, text: string) {
+    setEditingId(id)
+    setEditingText(text)
+  }
+
+  function saveEdit(id: number) {
+    const text = editingText.trim()
+    if (text) {
+      setItems(prev => prev.map(item => (item.id === id ? { ...item, text } : item)))
+    }
+    setEditingId(null)
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+  }
+
+  function changeCategory(id: number, cat: Category) {
+    setItems(prev =>
+      prev.map(item => (item.id === id ? { ...item, category: cat } : item))
+    )
+  }
+
+  const uncheckedCount = items.filter(i => !i.checked).length
+  const checkedCount = items.filter(i => i.checked).length
+
+  const grouped = CATEGORIES
+    .map(cat => ({ cat, items: items.filter(i => i.category === cat) }))
+    .filter(g => g.items.length > 0)
+
+  return (
+    <div className="app">
+      <header>
+        <h1>Shopping List</h1>
+        {items.length > 0 && (
+          <p className="summary">
+            {uncheckedCount} item{uncheckedCount !== 1 ? 's' : ''} left
+          </p>
+        )}
+      </header>
+
+      <form
+        className="add-form"
+        onSubmit={e => {
+          e.preventDefault()
+          addItem()
+        }}
+      >
+        <input
+          type="text"
+          className="add-input"
+          placeholder="Add an item..."
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          autoFocus
+        />
+        <select
+          className="cat-select"
+          value={category}
+          onChange={e => setCategory(e.target.value as Category)}
+        >
+          {CATEGORIES.map(cat => (
+            <option key={cat} value={cat}>{cat}</option>
+          ))}
+        </select>
+        <button type="submit" className="add-btn">Add</button>
+      </form>
+
+      {items.length === 0 ? (
+        <p className="empty">Your list is empty. Add something above!</p>
+      ) : (
+        <div className="groups">
+          {grouped.map(({ cat, items: catItems }) => (
+            <div key={cat} className="group" data-category={cat}>
+              <h2 className="group-header">
+                <span className="group-dot" />
+                {cat}
+              </h2>
+              <ul className="item-list">
+                {catItems.map(item => (
+                  <li key={item.id} className={`item${item.checked ? ' checked' : ''}`}>
+                    <button
+                      className="check-btn"
+                      onClick={() => toggleItem(item.id)}
+                      aria-label={item.checked ? 'Uncheck' : 'Check'}
+                    >
+                      {item.checked ? '✓' : ''}
+                    </button>
+                    {editingId === item.id ? (
+                      <input
+                        className="item-edit-input"
+                        value={editingText}
+                        onChange={e => setEditingText(e.target.value)}
+                        onBlur={() => saveEdit(item.id)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') saveEdit(item.id)
+                          if (e.key === 'Escape') cancelEdit()
+                        }}
+                        autoFocus
+                      />
+                    ) : (
+                      <span
+                        className="item-text"
+                        onDoubleClick={() => startEdit(item.id, item.text)}
+                        title="Double-click to edit"
+                      >
+                        {item.text}
+                      </span>
+                    )}
+                    <select
+                      className="item-cat-select"
+                      value={item.category}
+                      data-category={item.category}
+                      onChange={e => changeCategory(item.id, e.target.value as Category)}
+                    >
+                      {CATEGORIES.map(cat => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                    </select>
+                    <button
+                      className="delete-btn"
+                      onClick={() => deleteItem(item.id)}
+                      aria-label="Delete"
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {checkedCount > 0 && (
+        <button className="clear-btn" onClick={clearChecked}>
+          Clear {checkedCount} checked
+        </button>
+      )}
+    </div>
+  )
+}
+
+export default App
