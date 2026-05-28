@@ -1,5 +1,4 @@
-import { useState, useEffect } from 'react'
-import { supabase } from './lib/supabase'
+import { useState, useEffect, useCallback } from 'react'
 import './App.css'
 
 const CATEGORIES = ['Produce', 'Dairy', 'Meat', 'Bakery', 'Frozen', 'Pantry', 'Beverages', 'Other'] as const
@@ -33,84 +32,61 @@ function App() {
   const [editingText, setEditingText] = useState('')
   const [copied, setCopied] = useState(false)
 
+  const refresh = useCallback(async () => {
+    const [itemsRes, listRes] = await Promise.all([
+      fetch(`/api/items?list_id=${listId}`),
+      fetch(`/api/lists/${listId}`),
+    ])
+    const [itemsData, listData] = await Promise.all([itemsRes.json(), listRes.json()])
+    setItems(itemsData)
+    if (listData?.name) setListName(listData.name)
+  }, [listId])
+
   useEffect(() => {
+    let active = true
     setLoading(true)
 
-    supabase
-      .from('lists')
-      .select('name')
-      .eq('id', listId)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data) {
-          setListName(data.name)
-        } else {
-          setListName('My List')
-          supabase.from('lists').insert({ id: listId, name: 'My List' })
-        }
-      })
+    const load = async () => {
+      await refresh()
+      if (active) setLoading(false)
+    }
 
-    supabase
-      .from('items')
-      .select('*')
-      .eq('list_id', listId)
-      .order('id')
-      .then(({ data }) => {
-        if (data) setItems(data as Item[])
-        setLoading(false)
-      })
-
-    const channel = supabase
-      .channel(`list-${listId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'items', filter: `list_id=eq.${listId}` },
-        payload => {
-          if (payload.eventType === 'INSERT') {
-            setItems(prev => {
-              if (prev.some(i => i.id === (payload.new as Item).id)) return prev
-              return [...prev, payload.new as Item]
-            })
-          } else if (payload.eventType === 'UPDATE') {
-            setItems(prev =>
-              prev.map(item => item.id === (payload.new as Item).id ? payload.new as Item : item)
-            )
-          } else if (payload.eventType === 'DELETE') {
-            setItems(prev => prev.filter(item => item.id !== (payload.old as Item).id))
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'lists', filter: `id=eq.${listId}` },
-        payload => {
-          setListName((payload.new as { name: string }).name)
-        }
-      )
-      .subscribe()
-
-    return () => { supabase.removeChannel(channel) }
-  }, [listId])
+    load()
+    const interval = setInterval(() => { if (active) refresh() }, 5000)
+    return () => { active = false; clearInterval(interval) }
+  }, [listId, refresh])
 
   async function addItem() {
     const text = input.trim()
     if (!text) return
     setInput('')
-    await supabase.from('items').insert({ text, checked: false, category, list_id: listId })
+    await fetch('/api/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, checked: false, category, list_id: listId }),
+    })
+    await refresh()
   }
 
   async function toggleItem(id: number) {
     const item = items.find(i => i.id === id)
     if (!item) return
-    await supabase.from('items').update({ checked: !item.checked }).eq('id', id)
+    await fetch(`/api/items/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checked: !item.checked }),
+    })
+    await refresh()
   }
 
   async function deleteItem(id: number) {
-    await supabase.from('items').delete().eq('id', id)
+    await fetch(`/api/items/${id}`, { method: 'DELETE' })
+    await refresh()
   }
 
   async function clearChecked() {
-    await supabase.from('items').delete().eq('list_id', listId).eq('checked', true)
+    await fetch(`/api/items?list_id=${listId}`, { method: 'DELETE' })
+    await refresh()
   }
 
   function startEdit(id: number, text: string) {
@@ -121,7 +97,12 @@ function App() {
   async function saveEdit(id: number) {
     const text = editingText.trim()
     if (text) {
-      await supabase.from('items').update({ text }).eq('id', id)
+      await fetch(`/api/items/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      })
+      await refresh()
     }
     setEditingId(null)
   }
@@ -131,14 +112,23 @@ function App() {
   }
 
   async function changeCategory(id: number, cat: Category) {
-    await supabase.from('items').update({ category: cat }).eq('id', id)
+    await fetch(`/api/items/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: cat }),
+    })
+    await refresh()
   }
 
   async function saveListName() {
     const name = editingNameText.trim() || 'My List'
     setListName(name)
     setEditingName(false)
-    await supabase.from('lists').upsert({ id: listId, name })
+    await fetch(`/api/lists/${listId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    })
   }
 
   function newList() {
@@ -212,10 +202,7 @@ function App() {
 
       <form
         className="add-form"
-        onSubmit={e => {
-          e.preventDefault()
-          addItem()
-        }}
+        onSubmit={e => { e.preventDefault(); addItem() }}
       >
         <input
           type="text"
